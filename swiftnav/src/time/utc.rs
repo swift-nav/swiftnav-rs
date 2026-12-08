@@ -355,10 +355,10 @@ impl<Tz: chrono::offset::TimeZone> From<chrono::DateTime<Tz>> for UtcTime {
 }
 
 #[cfg(feature = "jiff")]
-impl TryFrom<UtcTime> for jiff::Zoned {
+impl TryFrom<UtcTime> for jiff::ZonedDateTime {
     type Error = jiff::Error;
 
-    fn try_from(utc: UtcTime) -> Result<jiff::Zoned, jiff::Error> {
+    fn try_from(utc: UtcTime) -> Result<jiff::ZonedDateTime, jiff::Error> {
         #[expect(
             clippy::cast_possible_wrap,
             reason = "Valid dates never have negative values"
@@ -372,13 +372,13 @@ impl TryFrom<UtcTime> for jiff::Zoned {
             utc.second_int as i8,
             (utc.second_frac * 1_000_000_000.0).round() as i32,
         )?
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
     }
 }
 
 #[cfg(feature = "jiff")]
-impl From<jiff::Zoned> for UtcTime {
-    fn from(jiff: jiff::Zoned) -> UtcTime {
+impl From<jiff::ZonedDateTime> for UtcTime {
+    fn from(jiff: jiff::ZonedDateTime) -> UtcTime {
         let jiff_utc = jiff.with_time_zone(jiff::tz::TimeZone::UTC);
 
         let seconds =
@@ -742,11 +742,11 @@ mod tests {
         let swift_date = UtcTime::from_parts(2021, 8, 1, 00, 11, 0.0);
         let expected_utc = jiff::civil::DateTime::new(2021, 8, 1, 00, 11, 0, 0)
             .unwrap()
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .unwrap();
 
         // Test Swift->Jiff conversion
-        let converted: jiff::Zoned = swift_date.try_into().unwrap();
+        let converted: jiff::ZonedDateTime = swift_date.try_into().unwrap();
         assert!(
             converted.duration_until(&expected_utc).abs().as_nanos() < epsilon_nanos,
             "Difference too large: {:?}",
