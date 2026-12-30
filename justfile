@@ -13,7 +13,7 @@ test:
 
 # Run cargo check
 check:
-    @cargo check --workspace --all-features
+    @cargo check --workspace --all-features --all-targets
 
 # Format code
 fmt:
@@ -25,7 +25,7 @@ fmt-check:
 
 # Lint code
 lint:
-    @cargo clippy --workspace --all-features
+    @cargo clippy --workspace --all-features --all-targets
 
 # Generate docs
 docs:
