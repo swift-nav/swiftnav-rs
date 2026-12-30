@@ -589,11 +589,11 @@ mod tests {
     #[test]
     fn equality() {
         let t1 = GpsTime::new(10, 234.567).unwrap();
-        assert!(t1 == t1);
+        assert_eq!(t1, t1);
 
         let t2 = GpsTime::new(10, 234.5678).unwrap();
-        assert!(t1 != t2);
-        assert!(t2 != t1);
+        assert_ne!(t1, t2);
+        assert_ne!(t2, t1);
     }
 
     #[test]
@@ -632,15 +632,15 @@ mod tests {
         let t2 = GpsTime::new(10, 234.567).unwrap();
         let t3 = GpsTime::new(10, 234.568).unwrap();
 
-        assert!(t1.total_cmp(&t2) == Ordering::Less);
-        assert!(t2.total_cmp(&t3) == Ordering::Less);
-        assert!(t1.total_cmp(&t3) == Ordering::Less);
+        assert_eq!(t1.total_cmp(&t2), Ordering::Less);
+        assert_eq!(t2.total_cmp(&t3), Ordering::Less);
+        assert_eq!(t1.total_cmp(&t3), Ordering::Less);
 
-        assert!(t2.total_cmp(&t1) == Ordering::Greater);
-        assert!(t3.total_cmp(&t2) == Ordering::Greater);
-        assert!(t3.total_cmp(&t1) == Ordering::Greater);
+        assert_eq!(t2.total_cmp(&t1), Ordering::Greater);
+        assert_eq!(t3.total_cmp(&t2), Ordering::Greater);
+        assert_eq!(t3.total_cmp(&t1), Ordering::Greater);
 
-        assert!(t1.total_cmp(&t1) == Ordering::Equal);
+        assert_eq!(t1.total_cmp(&t1), Ordering::Equal);
     }
 
     #[test]
