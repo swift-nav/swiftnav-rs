@@ -376,7 +376,7 @@ impl TryFrom<UtcTime> for jiff::ZonedDateTime {
             utc.hour as i8,
             utc.minute as i8,
             utc.second_int as i8,
-            (utc.second_frac * 1_000_000_000.0).round() as i32,
+            (utc.second_frac * 1_000_000_000.0).floor() as i32,
         )?
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
     }
@@ -387,8 +387,8 @@ impl From<jiff::ZonedDateTime> for UtcTime {
     fn from(jiff: jiff::ZonedDateTime) -> UtcTime {
         let jiff_utc = jiff.with_time_zone(jiff::tz::TimeZone::UTC);
 
-        let seconds =
-            f64::from(jiff_utc.second()) + (f64::from(jiff_utc.nanosecond()) / 1_000_000_000.0);
+        let seconds = f64::from(jiff_utc.second())
+            + (f64::from(jiff_utc.subsec_nanosecond()) / 1_000_000_000.0);
         UtcTime::from_parts(
             jiff_utc.year() as u16,
             jiff_utc.month() as u8,
@@ -410,7 +410,7 @@ impl From<UtcTime> for hifitime::Epoch {
             utc.hour,
             utc.minute,
             utc.second_int,
-            (utc.second_frac * 1_000_000_000.0).round() as u32,
+            (utc.second_frac * 1_000_000_000.0).floor() as u32,
         )
     }
 }
