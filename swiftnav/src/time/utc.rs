@@ -21,9 +21,9 @@ use crate::time::{GpsTime, MJD, consts, is_leap_year};
 /// This implementation mostly aims to represent dates and times over the period
 /// that GNSS systems have been around, and is only tested for that time period.
 /// If you require correctness for dates before January 6th 1980, the start of
-/// GPS time, please consider using the [`chrono`] crate. Conversions between
-/// [`UtcTime`] and [`chrono::DateTime<chrono::offset::Utc>`] are provided with
-/// the `chrono` feature.
+/// GPS time, please consider using another time crate, e.g. [`chrono`], or
+/// [`jiff`], or [`hifitime`]. Conversions between [`UtcTime`] and other crates
+/// are provided as features.
 #[derive(Debug, Clone, Copy)]
 pub struct UtcTime {
     /// Number of years AD. In four digit format.
@@ -196,6 +196,12 @@ impl UtcTime {
         self.second_int
     }
 
+    /// Fractional part of the seconds (0.0 - 0.999999...)
+    #[must_use]
+    pub fn seconds_frac(&self) -> f64 {
+        self.second_frac
+    }
+
     /// Converts the UTC time into a modified julian date
     #[must_use]
     pub fn to_mjd(&self) -> MJD {
@@ -308,6 +314,7 @@ impl From<MJD> for UtcTime {
     }
 }
 
+#[cfg(feature = "chrono")]
 impl From<UtcTime> for chrono::DateTime<chrono::offset::Utc> {
     fn from(utc: UtcTime) -> chrono::DateTime<chrono::offset::Utc> {
         use chrono::prelude::*;
@@ -333,6 +340,7 @@ impl From<UtcTime> for chrono::DateTime<chrono::offset::Utc> {
     }
 }
 
+#[cfg(feature = "chrono")]
 impl<Tz: chrono::offset::TimeZone> From<chrono::DateTime<Tz>> for UtcTime {
     fn from(chrono: chrono::DateTime<Tz>) -> UtcTime {
         use chrono::prelude::*;
@@ -348,6 +356,77 @@ impl<Tz: chrono::offset::TimeZone> From<chrono::DateTime<Tz>> for UtcTime {
             datetime.hour() as u8,
             datetime.minute() as u8,
             seconds,
+        )
+    }
+}
+
+#[cfg(feature = "jiff")]
+impl TryFrom<UtcTime> for jiff::ZonedDateTime {
+    type Error = jiff::Error;
+
+    fn try_from(utc: UtcTime) -> Result<jiff::ZonedDateTime, jiff::Error> {
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "Valid dates never have negative values"
+        )]
+        jiff::civil::DateTime::new(
+            utc.year as i16,
+            utc.month as i8,
+            utc.month_day as i8,
+            utc.hour as i8,
+            utc.minute as i8,
+            utc.second_int as i8,
+            (utc.second_frac * 1_000_000_000.0).floor() as i32,
+        )?
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+    }
+}
+
+#[cfg(feature = "jiff")]
+impl From<jiff::ZonedDateTime> for UtcTime {
+    fn from(jiff: jiff::ZonedDateTime) -> UtcTime {
+        let jiff_utc = jiff.with_time_zone(jiff::tz::TimeZone::UTC);
+
+        let seconds = f64::from(jiff_utc.second())
+            + (f64::from(jiff_utc.subsec_nanosecond()) / 1_000_000_000.0);
+        UtcTime::from_parts(
+            jiff_utc.year() as u16,
+            jiff_utc.month() as u8,
+            jiff_utc.day() as u8,
+            jiff_utc.hour() as u8,
+            jiff_utc.minute() as u8,
+            seconds,
+        )
+    }
+}
+
+#[cfg(feature = "hifitime")]
+impl From<UtcTime> for hifitime::Epoch {
+    fn from(utc: UtcTime) -> hifitime::Epoch {
+        hifitime::Epoch::from_gregorian_utc(
+            i32::from(utc.year),
+            utc.month,
+            utc.month_day,
+            utc.hour,
+            utc.minute,
+            utc.second_int,
+            (utc.second_frac * 1_000_000_000.0).floor() as u32,
+        )
+    }
+}
+
+#[cfg(feature = "hifitime")]
+impl From<hifitime::Epoch> for UtcTime {
+    fn from(hifitime: hifitime::Epoch) -> UtcTime {
+        let (year, month, day, hour, minute, second_int, nanosecond) = hifitime.to_gregorian_utc();
+        let second_frac = f64::from(nanosecond) / 1_000_000_000.0;
+        UtcTime::from_parts(
+            year as u16,
+            month,
+            day,
+            hour,
+            minute,
+            f64::from(second_int) + second_frac,
         )
     }
 }
@@ -381,6 +460,8 @@ pub(super) const UTC_LEAPS: [(GpsTime, f64); 18] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use float_eq::assert_float_eq;
 
     #[test]
     fn gps_utc_offset() {
@@ -638,6 +719,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "chrono")]
     #[test]
     fn chrono_conversions() {
         use chrono::prelude::*;
@@ -659,5 +741,199 @@ mod tests {
         assert_eq!(converted.hour(), u32::from(swift_date.hour()));
         assert_eq!(converted.minute(), u32::from(swift_date.minute()));
         assert_eq!(converted.second(), swift_date.seconds() as u32);
+    }
+
+    fn compare_swift_to_swift(expected_swift: &UtcTime, converted: &UtcTime) {
+        assert_eq!(converted.year(), expected_swift.year());
+        assert_eq!(converted.month(), expected_swift.month());
+        assert_eq!(converted.day_of_month(), expected_swift.day_of_month());
+        assert_eq!(converted.hour(), expected_swift.hour());
+        assert_eq!(converted.minute(), expected_swift.minute());
+        assert_eq!(converted.seconds_int(), expected_swift.seconds_int());
+        assert_float_eq!(
+            converted.seconds_frac(),
+            expected_swift.seconds_frac(),
+            abs <= 1e-9
+        );
+    }
+
+    #[cfg(feature = "jiff")]
+    #[test]
+    fn jiff_conversions() {
+        fn compare_jiff(expected_jiff: &jiff::ZonedDateTime, converted: &jiff::ZonedDateTime) {
+            let epsilon_nanos = 1000; // 1 microsecond
+            assert!(
+                converted.duration_until(expected_jiff).abs().as_nanos() < epsilon_nanos,
+                "Difference too large: {:?}",
+                converted.duration_until(expected_jiff)
+            );
+        }
+
+        fn compare_swift_to_jiff(expected_swift: &UtcTime, converted: &jiff::ZonedDateTime) {
+            assert_eq!(
+                i32::from(converted.year()),
+                i32::from(expected_swift.year())
+            );
+            assert_eq!(
+                i16::from(converted.month()),
+                i16::from(expected_swift.month())
+            );
+            assert_eq!(
+                i16::from(converted.day()),
+                i16::from(expected_swift.day_of_month())
+            );
+            assert_eq!(
+                i16::from(converted.hour()),
+                i16::from(expected_swift.hour())
+            );
+            assert_eq!(
+                i16::from(converted.minute()),
+                i16::from(expected_swift.minute())
+            );
+            assert_eq!(
+                i16::from(converted.second()),
+                i16::from(expected_swift.seconds_int())
+            );
+            assert_eq!(
+                converted.subsec_nanosecond(),
+                (expected_swift.seconds_frac() * 1e9).floor() as i32
+            );
+        }
+
+        // Test basic conversion
+        let swift_date = UtcTime::from_parts(2020, 1, 1, 0, 0, 0.0);
+        let expected_utc = jiff::civil::DateTime::new(2020, 1, 1, 0, 0, 0, 0)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap();
+        let converted_jiff: jiff::ZonedDateTime = swift_date.try_into().unwrap();
+        compare_jiff(&expected_utc, &converted_jiff);
+        compare_swift_to_jiff(&swift_date, &converted_jiff);
+        let converted_swift: UtcTime = converted_jiff.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Test conversion with a non-zero fractional seconds component
+        let swift_date = UtcTime::from_parts(2021, 8, 1, 00, 11, 0.987_654_321);
+        let expected_utc = jiff::civil::DateTime::new(2021, 8, 1, 00, 11, 0, 987_654_321)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap();
+        let converted_jiff: jiff::ZonedDateTime = swift_date.try_into().unwrap();
+        compare_jiff(&expected_utc, &converted_jiff);
+        compare_swift_to_jiff(&swift_date, &converted_jiff);
+        let converted_swift: UtcTime = converted_jiff.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Test conversion with a very large fractional seconds component
+        let swift_date = UtcTime::from_parts(2022, 9, 30, 22, 56, 6.999_999_999_9);
+        let expected_utc = jiff::civil::DateTime::new(2022, 9, 30, 22, 56, 6, 999_999_999)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap();
+        let converted_jiff: jiff::ZonedDateTime = swift_date.try_into().unwrap();
+        compare_jiff(&expected_utc, &converted_jiff);
+        compare_swift_to_jiff(&swift_date, &converted_jiff);
+        let converted_swift: UtcTime = converted_jiff.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Test conversion with a small fractional seconds component
+        let swift_date = UtcTime::from_parts(2022, 9, 30, 22, 56, 6.123_456_789_9);
+        let expected_utc = jiff::civil::DateTime::new(2022, 9, 30, 22, 56, 6, 123_456_789)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap();
+        let converted_jiff: jiff::ZonedDateTime = swift_date.try_into().unwrap();
+        compare_jiff(&expected_utc, &converted_jiff);
+        compare_swift_to_jiff(&swift_date, &converted_jiff);
+        let converted_swift: UtcTime = converted_jiff.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Convert a GPS time with a very large fractional seconds component to UTC and compare with expected jiff datetime
+        // This way to build a UTC time preserves the nanosecond precision, validating submicrosecond conversion accuracy
+        let swift_date: UtcTime = GpsTime::new(2345, 100.999_999_999_9).unwrap().to_utc();
+        let expected_utc = jiff::civil::DateTime::new(2024, 12, 15, 0, 1, 22, 999_999_999)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap();
+        let converted_jiff: jiff::ZonedDateTime = swift_date.try_into().unwrap();
+        compare_jiff(&expected_utc, &converted_jiff);
+        compare_swift_to_jiff(&swift_date, &converted_jiff);
+        // Skip conversion back to Swift time, as we know we lose precision here
+        // TODO(jangelo): Improve our `from_parts` method to avoid loss of subsecond precision
+    }
+
+    #[cfg(feature = "hifitime")]
+    #[test]
+    fn hifitime_conversions() {
+        fn compare_hifitime(expected_hifi: &hifitime::Epoch, converted: &hifitime::Epoch) {
+            let epsilon = 1e-6; // 1 microsecond
+            let diff = *converted - *expected_hifi;
+            assert!(
+                diff.abs().to_seconds() < epsilon,
+                "Difference too large: {diff:?}"
+            );
+        }
+
+        fn compare_swift_to_hifitime(expected_swift: &UtcTime, converted: &hifitime::Epoch) {
+            assert_eq!(converted.year(), i32::from(expected_swift.year()));
+            assert_eq!(converted.month_name() as u8 + 1, expected_swift.month()); // hifitime months are 0-indexed
+            assert_eq!(converted.day_of_month(), expected_swift.day_of_month());
+            assert_eq!(converted.hours(), u64::from(expected_swift.hour()));
+            assert_eq!(converted.minutes(), u64::from(expected_swift.minute()));
+            assert_eq!(converted.seconds(), u64::from(expected_swift.seconds_int()));
+            let converted_subseconds = converted.milliseconds() * 1_000_000
+                + converted.microseconds() * 1_000
+                + converted.nanoseconds();
+            assert_eq!(
+                converted_subseconds,
+                (expected_swift.seconds_frac() * 1e9).floor() as u64
+            );
+        }
+
+        // Test basic conversion
+        let swift_date = UtcTime::from_parts(2020, 1, 1, 0, 0, 0.0);
+        let expected_utc = hifitime::Epoch::from_gregorian_utc(2020, 1, 1, 0, 0, 0, 0);
+        let converted_hifi: hifitime::Epoch = swift_date.into();
+        compare_hifitime(&expected_utc, &converted_hifi);
+        compare_swift_to_hifitime(&swift_date, &converted_hifi);
+        let converted_swift: UtcTime = converted_hifi.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Test conversion with a non-zero fractional seconds component
+        let swift_date = UtcTime::from_parts(2021, 8, 1, 00, 11, 0.987_654_321);
+        let expected_utc = hifitime::Epoch::from_gregorian_utc(2021, 8, 1, 00, 11, 0, 987_654_321);
+        let converted_hifi: hifitime::Epoch = swift_date.into();
+        compare_hifitime(&expected_utc, &converted_hifi);
+        compare_swift_to_hifitime(&swift_date, &converted_hifi);
+        let converted_swift: UtcTime = converted_hifi.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Test conversion with a very large fractional seconds component
+        let swift_date = UtcTime::from_parts(2022, 9, 30, 22, 56, 6.999_999_999_9);
+        let expected_utc = hifitime::Epoch::from_gregorian_utc(2022, 9, 30, 22, 56, 6, 999_999_999);
+        let converted_hifi: hifitime::Epoch = swift_date.into();
+        compare_hifitime(&expected_utc, &converted_hifi);
+        compare_swift_to_hifitime(&swift_date, &converted_hifi);
+        let converted_swift: UtcTime = converted_hifi.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Test conversion with a small fractional seconds component
+        let swift_date = UtcTime::from_parts(2022, 9, 30, 22, 56, 6.123_456_789_9);
+        let expected_utc = hifitime::Epoch::from_gregorian_utc(2022, 9, 30, 22, 56, 6, 123_456_789);
+        let converted_hifi: hifitime::Epoch = swift_date.into();
+        compare_hifitime(&expected_utc, &converted_hifi);
+        compare_swift_to_hifitime(&swift_date, &converted_hifi);
+        let converted_swift: UtcTime = converted_hifi.into();
+        compare_swift_to_swift(&swift_date, &converted_swift);
+
+        // Convert a GPS time with a very large fractional seconds component to UTC and compare with expected hifitime datetime
+        // This way to build a UTC time preserves the nanosecond precision, validating submicrosecond conversion accuracy
+        let swift_date: UtcTime = GpsTime::new(2345, 100.999_999_999_9).unwrap().to_utc();
+        let expected_utc = hifitime::Epoch::from_gregorian_utc(2024, 12, 15, 0, 1, 22, 999_999_999);
+        let converted_hifi: hifitime::Epoch = swift_date.into();
+        compare_hifitime(&expected_utc, &converted_hifi);
+        compare_swift_to_hifitime(&swift_date, &converted_hifi);
+        // Skip conversion back to Swift time, as we know we lose precision here
+        // TODO(jangelo): Improve our `from_parts` method to avoid loss of subsecond precision
     }
 }
