@@ -14,12 +14,11 @@ use std::{
 };
 
 use bon::Builder;
-#[cfg(feature = "chrono")]
-use chrono::{DateTime, Timelike, Utc};
 
 use crate::{
     coords::LLHDegrees,
     nmea::{Source, calculate_checksum},
+    time::UtcTime,
 };
 
 /// Quality of GPS solution
@@ -74,13 +73,12 @@ pub enum GGAParseError {
 /// Global Positioning System Fix Data including time, position and fix related data for a GNSS
 /// receiver
 #[derive(Debug, PartialEq, Clone, Builder)]
-#[cfg(feature = "chrono")]
 pub struct GGA {
     #[builder(default)]
     pub source: Source,
     /// Time of fix in UTC.
-    #[builder(default = Utc::now())]
-    pub time: DateTime<Utc>,
+    #[builder(default = UtcTime::now())]
+    pub time: UtcTime,
     /// Latitude, longitude and height in degrees.
     pub llh: LLHDegrees,
     /// Quality of GPS solution.
@@ -101,7 +99,6 @@ pub struct GGA {
     pub strict: bool,
 }
 
-#[cfg(feature = "chrono")]
 impl GGA {
     /// Converts the GGA struct into an NMEA sentence.
     ///
@@ -134,7 +131,6 @@ impl GGA {
         };
         let w = if dp > 0 { 3 + dp } else { 2 };
 
-        let seconds = f64::from(self.time.second()) + f64::from(self.time.nanosecond()) / 1e9;
         let (lat_deg, lat_mins) = self.llh.latitude_degree_decimal_minutes();
         let (lon_deg, lon_mins) = self.llh.longitude_degree_decimal_minutes();
 
@@ -146,7 +142,7 @@ impl GGA {
              03}{lon_mins:0w$.dp$},{}",
             self.time.hour(),
             self.time.minute(),
-            seconds,
+            self.time.seconds(),
             self.llh.latitudinal_hemisphere(),
             self.llh.longitudinal_hemisphere(),
             dp = dp,
@@ -186,7 +182,10 @@ impl GGA {
 mod test {
     use proptest::prelude::*;
 
+    use crate::time::consts;
+
     use super::*;
+    use crate::time::strategy::{utc_time, utc_time_with_subsecond};
 
     const ALL_QUALITIES: [GPSQuality; 9] = [
         GPSQuality::NoFix,
@@ -204,10 +203,9 @@ mod test {
         #![proptest_config(ProptestConfig::with_cases(1000))]
 
         #[test]
-        #[cfg(feature = "chrono")]
         fn gga_sentence_can_be_parsed_by_nmea_crate(
             sat_in_use in 0u8..=99,
-            timestamp in 0i64..=4_102_444_800,
+            time in utc_time(consts::GPS_EPOCH..=4_102_444_800),
             hdop in 0.0f32..=99.9,
             lat in -90.0f64..=90.0,
             lon in -180.0f64..=180.0,
@@ -221,7 +219,7 @@ mod test {
 
             let gga = GGA {
                 source: Source::default(),
-                time: DateTime::from_timestamp(timestamp, 0).unwrap(),
+                time,
                 llh: LLHDegrees::new(lat, lon, height),
                 gps_quality: ALL_QUALITIES[gps_quality],
                 sat_in_use: Some(sat_in_use),
@@ -266,11 +264,9 @@ mod test {
         }
 
         #[test]
-        #[cfg(feature = "chrono")]
         fn strict_gga_sentence_is_always_less_than_or_equal_to_82_characters(
             sat_in_use in proptest::option::of(0u8..=99),
-            timestamp in 0i64..=4_102_444_800,
-            nanosecond in 0u32..=999_999_999,
+            time in utc_time_with_subsecond(consts::GPS_EPOCH..=4_102_444_800),
             hdop in proptest::option::of(0.0f32..=99.9),
             lat in -90.0f64..=90.0,
             lon in -180.0f64..=180.0,
@@ -282,7 +278,7 @@ mod test {
         ) {
             let gga = GGA {
                 source: Source::default(),
-                time: DateTime::from_timestamp(timestamp, nanosecond).unwrap(),
+                time,
                 llh: LLHDegrees::new(lat, lon, height),
                 gps_quality: ALL_QUALITIES[gps_quality],
                 sat_in_use,
@@ -302,11 +298,9 @@ mod test {
         }
 
         #[test]
-        #[cfg(feature = "chrono")]
         fn gga_sentence_is_always_less_than_or_equal_to_88_characters(
             sat_in_use in proptest::option::of(0u8..=99),
-            timestamp in 0i64..=4_102_444_800,
-            nanosecond in 0u32..=999_999_999,
+            time in utc_time_with_subsecond(consts::GPS_EPOCH..=4_102_444_800),
             hdop in proptest::option::of(0.0f32..=99.9),
             lat in -90.0f64..=90.0,
             lon in -180.0f64..=180.0,
@@ -318,7 +312,7 @@ mod test {
         ) {
             let gga = GGA {
                 source: Source::default(),
-                time: DateTime::from_timestamp(timestamp, nanosecond).unwrap(),
+                time,
                 llh: LLHDegrees::new(lat, lon, height),
                 gps_quality: ALL_QUALITIES[gps_quality],
                 sat_in_use,
@@ -354,12 +348,11 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "chrono")]
     fn gga_sentence_emits_real_altitude_not_zero() {
         let height = 117.46_f32;
         let gga = GGA {
             source: Source::default(),
-            time: DateTime::from_timestamp(0, 0).unwrap(),
+            time: UtcTime::from_parts(2025, 1, 1, 0, 0, 0.0),
             llh: LLHDegrees::new(37.5, -122.3, f64::from(height)),
             gps_quality: GPSQuality::RTK,
             sat_in_use: Some(12),
