@@ -71,7 +71,7 @@ pub const FOUR_HUNDRED_YEARS_DAYS: u32 = 3 * HUNDRED_YEARS_DAYS + 25 * FOUR_YEAR
 pub const GPS_EPOCH: u64 = 315_964_800;
 
 /// Modified Julian days of the GPS epoch 1980-01-06 00:00:00 UTC
-pub const MJD_JAN_6_1980: i32 = 44244;
+pub const MJD_JAN_6_1980: u32 = 44244;
 
 /// Modified Julian days of 1601-01-01
 pub const MJD_JAN_1_1601: i32 = -94187;
