@@ -47,12 +47,11 @@ pub struct UtcTime {
 }
 
 impl UtcTime {
-
     /// Creates a new [`UtcTime`] representing the current system time.
     ///
     /// This function uses the system clock to obtain the current time and converts it
     /// into a [`UtcTime`] instance.
-    /// 
+    ///
     /// # Panics
     ///
     /// This function will panic if the system time is before the GPS epoch (January 6, 1980).
@@ -77,8 +76,11 @@ impl UtcTime {
                 // the resolution to ~100 ns.
                 let week_secs = u64::from(consts::WEEK_SECS);
                 let secs = elapsed.as_secs();
-                let wn = (secs / week_secs) as i16;
-                let tow = f64::from((secs % week_secs) as u32) + f64::from(elapsed.subsec_nanos()) / 1e9;
+                let wn = i16::try_from(secs / week_secs).unwrap_or_else(|_| {
+                    panic!("System time is too far in the future for a GPS week number")
+                });
+                let tow =
+                    f64::from((secs % week_secs) as u32) + f64::from(elapsed.subsec_nanos()) / 1e9;
                 Self::from_gps_no_leap(GpsTime::new_unchecked(wn, tow))
             }
             Err(_) => {
@@ -88,6 +90,11 @@ impl UtcTime {
     }
 
     /// Creates a UTC time from its individual components
+    ///
+    /// # Panics
+    ///
+    /// This function will panic if given a date before 17-Nov-1858, or after the
+    /// year 2608, when the GPS week number does not fit in an [`i16`].
     #[must_use]
     pub fn from_parts(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: f64) -> UtcTime {
         let mjd = MJD::from_parts(year, month, day, hour, minute, second);
@@ -120,9 +127,11 @@ impl UtcTime {
 
         /* Days from 1 Jan 1980. GPS epoch is 6 Jan 1980 */
         let modified_julian_days: u32 = consts::MJD_JAN_6_1980
+            .cast_unsigned()
             .wrapping_add_signed(i32::from(gps.wn()) * 7)
             .wrapping_add((gps.tow() / f64::from(consts::DAY_SECS)).floor() as u32);
-        let days_since_1601: u32 = modified_julian_days.wrapping_add_signed(-consts::MJD_JAN_1_1601);
+        let days_since_1601: u32 =
+            modified_julian_days.wrapping_add_signed(-consts::MJD_JAN_1_1601);
 
         /* Calculate the number of leap years */
         let num_400_years: u32 = days_since_1601 / consts::FOUR_HUNDRED_YEARS_DAYS;
@@ -805,6 +814,14 @@ mod tests {
         compare_swift_to_swift(&expected_swift, &converted);
     }
 
+    #[test]
+    #[should_panic(expected = "too far in the future")]
+    fn from_system_time_after_i16_max_gps_week_panics() {
+        let weeks = (u64::from(i16::MAX.cast_unsigned()) + 1) * u64::from(consts::WEEK_SECS);
+        let system_time = SystemTime::UNIX_EPOCH + Duration::from_secs(consts::GPS_EPOCH + weeks);
+        let _ = UtcTime::from_system_time(system_time);
+    }
+
     #[cfg(feature = "jiff")]
     #[test]
     fn jiff_conversions() {
@@ -994,15 +1011,19 @@ pub(crate) mod strategy {
 
     use super::UtcTime;
 
-    /// Random [`UtcTimes`], with whole-second precision.
-    pub(crate) fn utc_time(unix_secs: impl Strategy<Value = u64>) -> impl Strategy<Value = UtcTime> {
+    /// Random [`UtcTime`], with whole-second precision.
+    pub(crate) fn utc_time(
+        unix_secs: impl Strategy<Value = u64>,
+    ) -> impl Strategy<Value = UtcTime> {
         unix_secs.prop_map(|secs| {
             UtcTime::from_system_time(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
         })
     }
 
-    /// Random [`UtcTimes`], with random sub-second values.
-    pub(crate) fn utc_time_with_subsecond(unix_secs: impl Strategy<Value = u64>) -> impl Strategy<Value = UtcTime> {
+    /// Random [`UtcTime`], with random sub-second values.
+    pub(crate) fn utc_time_with_subsecond(
+        unix_secs: impl Strategy<Value = u64>,
+    ) -> impl Strategy<Value = UtcTime> {
         (unix_secs, 0u32..1_000_000_000).prop_map(|(secs, nanos)| {
             UtcTime::from_system_time(SystemTime::UNIX_EPOCH + Duration::new(secs, nanos))
         })
